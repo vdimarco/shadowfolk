@@ -27,6 +27,10 @@ No controllers. Every action uses hands:
 
 The site also has a web app manifest and icons. If it is later packaged for the Meta Horizon Store, the packaged app opens straight into VR.
 
+## On PICO
+
+`pico/` holds an Android app for PICO headsets and the PICO Emulator. It carries the whole game and works with no internet. The emulator has no hands unless its webcam hand tracking is on, so on PICO a controller or the keyboard can hold up the hand shapes too. See [pico/README.md](pico/README.md).
+
 ## How it works
 
 - `src/game/hand-model.ts`: the 25 WebXR hand joints, and a pose model that builds joints from finger curl and splay. The levels use it, so each target shape is a shape a real hand can make.
@@ -39,6 +43,7 @@ The site also has a web app manifest and icons. If it is later packaged for the 
 - `src/game/mirror-scene.ts`: Shadow Mirror, a no-rules toy (a delayed mirrored twin, echoes, a giant copy, fingertip sparks, hand music). `src/game/music.ts`: each shape is an instrument and the hand's height the note.
 - `src/game/battle.ts` and `src/game/battle-scene.ts`: chapter four, the Ink Wolf spell battle. Every creature the player has found is a spell. `tools/test-battle.ts` plays whole fights; `tools/preview-wolf.ts` draws the wolf to a PNG.
 - `src/game/world.ts`: the open-air night theater around the paper (sky, moon, pines, stage, curtains, lanterns, fireflies).
+- `src/game/platform.ts` and `src/game/puppet.ts`: PICO. They find out where the game runs, and give a controller or the keyboard nine hand shapes to hold up. `tools/test-puppet.ts` checks that each shape reads as its own creature or tool.
 - `src/game/daily.ts`: a new shape each day from a date seed. The book keeps a daily streak.
 
 All sound is made with WebAudio. The game uses no image, audio, or model files.
@@ -72,6 +77,12 @@ npm run test:e2e
 The end-to-end test plays the full story with synthetic hand poses and checks that progress saves.
 
 Add `?demo=1` to the URL to see a desktop demo with simulated hands.
+
+```bash
+npm run build:pico && npm run test:pico
+```
+
+The PICO test plays the PICO build in an emulated headset with the internet switched off: tracked hands, a PICO controller, the keyboard, and the app's flat panel.
 
 ## Deploy
 

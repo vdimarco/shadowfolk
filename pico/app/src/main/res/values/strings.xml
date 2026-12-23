@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shadowfolk</string>
+    <string name="playing_title">Shadowfolk is running</string>
+    <string name="playing_text">It sends the game to PICO Browser on this device.</string>
+    <string name="no_browser">No browser was found to open the game in.</string>
+    <string name="server_failed">The game could not start, because another app uses its port. Restart the headset and try again.</string>
+</resources>

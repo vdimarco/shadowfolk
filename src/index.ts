@@ -10,7 +10,10 @@ import { GameSystem } from './game/game-system.js';
 async function installEmulator() {
   if (!new URLSearchParams(location.search).has('iwer')) return;
   const { XRDevice, metaQuest3 } = await import('iwer');
-  const device = new XRDevice(metaQuest3);
+  // ?iwer=pico: the same emulated headset, naming itself a PICO with PICO controllers
+  const pico = new URLSearchParams(location.search).get('iwer') === 'pico';
+  const controllerConfig = { ...metaQuest3.controllerConfig!, profileId: 'pico-4u', fallbackProfileIds: ['generic-trigger-squeeze-thumbstick'] };
+  const device = new XRDevice(pico ? { ...metaQuest3, name: 'PICO (emulated)', controllerConfig } : metaQuest3);
   // force: browsers can ship an empty native WebXR runtime that would win otherwise
   device.installRuntime({ forceInstall: true });
   device.stereoEnabled = false;
