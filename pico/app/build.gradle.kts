@@ -27,7 +27,7 @@ android {
 
 val packGame = tasks.register<Sync>("packGame") {
     doFirst { check(game.resolve("index.html").isFile) { "No game in $game. Run `npm run build:pico` first." } }
-    from(game)
+    from(game) { exclude(".well-known") } // only for the website: it links the site to the Quest app
     into(layout.buildDirectory.dir("game/web"))
 }
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("game"))

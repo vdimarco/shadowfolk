@@ -43,7 +43,7 @@ n=0
 while IFS= read -r f; do
   curl -sf --noproxy '*' "http://localhost:18377/$f" | cmp - "$game/$f" || { fail "$f differs"; exit 1; }
   n=$((n + 1))
-done < <(cd "$game" && find . -type f | sed 's|^\./||')
+done < <(cd "$game" && find . -type f -not -path './.well-known/*' | sed 's|^\./||')
 ok "all $n files arrive unchanged"
 
 button() {
