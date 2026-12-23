@@ -139,10 +139,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
           h.connected = true;
           h.poseId = 'default';
           h.position.set(d.position.x + 0.05, d.position.y - 0.12, d.position.z + z);
+          h.quaternion.set(Math.SQRT1_2, 0, 0, Math.SQRT1_2); // fingers up
         }, z);
-      await hand(-0.45);
-      await until('a tracked hand is read, with no puppet and no hint', (s) => s.hands === 1 && s.puppet === null && s.hint === '');
       await hand(-2);
+      await until('a tracked hand is read, with no puppet and no hint', (s) => s.hands === 1 && s.puppet === null && s.hint === '');
       await until('a hand placed past the paper still casts a shadow, and passes the intro', (s) => s.state === 'level');
       await page.screenshot({ path: `${outDir}/pico-hands.png` });
     },

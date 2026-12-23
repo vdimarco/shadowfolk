@@ -9,22 +9,26 @@ apk=$1 game=$2 out=$3
 app=app.vercel.shadowfolk.pico
 mkdir -p "$out"
 
+# on GitHub, results also show on the run's page
+ok() { echo "ok   $1"; if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::notice title=PICO app::$1"; fi; }
+fail() { echo "FAIL $1"; if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=PICO app::$1"; fi; }
+
 wait_for() { # what, seconds, command...
   local what=$1 left=$2
   shift 2
   until "$@" >/dev/null 2>&1; do
     left=$((left - 1))
     if [ "$left" -le 0 ]; then
-      echo "FAIL $what"
+      fail "$what: $(adb logcat -d | grep -E "AndroidRuntime|Shadowfolk" | tail -3 | tr '\n' ' ')"
       adb exec-out screencap -p > "$out/fail.png" || true
       adb logcat -d | grep -iE "shadowfolk|chromium|AndroidRuntime" | tail -60 || true
       exit 1
     fi
     sleep 1
   done
-  echo "ok   $what"
+  ok "$what"
 }
-logged() { adb logcat -d -s Shadowfolk:I | grep -q "$1"; }
+logged() { adb logcat -d -s Shadowfolk:I | grep "$1" > /dev/null; }  # not grep -q: it stops early, and pipefail calls that a failure
 serves() { curl -sf --noproxy '*' -o "$out/index.html" "http://localhost:18377/?pico" && cmp "$out/index.html" "$game/index.html"; }
 
 adb install "$apk"
@@ -37,10 +41,10 @@ wait_for "the app serves the game" 10 serves
 rm "$out/index.html"
 n=0
 while IFS= read -r f; do
-  curl -sf --noproxy '*' "http://localhost:18377/$f" | cmp - "$game/$f" || { echo "FAIL $f differs"; exit 1; }
+  curl -sf --noproxy '*' "http://localhost:18377/$f" | cmp - "$game/$f" || { fail "$f differs"; exit 1; }
   n=$((n + 1))
 done < <(cd "$game" && find . -type f | sed 's|^\./||')
-echo "ok   all $n files arrive unchanged"
+ok "all $n files arrive unchanged"
 
 button() {
   adb shell uiautomator dump /sdcard/ui.xml && adb exec-out cat /sdcard/ui.xml > "$out/ui.xml"

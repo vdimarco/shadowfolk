@@ -2086,7 +2086,7 @@ export class GameSystem extends createSystem({}) {
 }
 
 const NEAR_Z = -0.22;
-const FAR_Z = -0.75;
+const FAR_Z = -0.6;
 /**
  * A webcam gives the PICO Emulator only a rough distance for a hand, so a hand
  * could land behind the lamp or past the paper, where it has no shadow. Slide
