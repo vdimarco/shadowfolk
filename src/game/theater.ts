@@ -684,6 +684,38 @@ export class Theater {
     });
   }
 
+  /** One line on a small plate above the paper, clear of the hands; an empty line hides it. */
+  drawHint(text: string) {
+    if (!this.hint) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 2048;
+      canvas.height = 96;
+      const tex = new CanvasTexture(canvas);
+      tex.colorSpace = SRGBColorSpace;
+      const mesh = new Mesh(new PlaneGeometry(1.6, 0.075), new MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }));
+      mesh.name = 'Hint';
+      mesh.position.set(0, WALL_CY + WALL_H / 2 + 0.1, WALL_Z + 0.05);
+      this.root.add(mesh);
+      this.hint = { canvas, tex, mesh };
+    }
+    const { canvas, tex, mesh } = this.hint;
+    mesh.visible = !!text;
+    if (!text) return;
+    const g = canvas.getContext('2d')!;
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = 'rgba(20, 10, 6, 0.9)';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = 'rgb(250, 225, 180)';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let size = 46;
+    do g.font = `600 ${size}px Georgia, serif`;
+    while (g.measureText(text).width > canvas.width - 60 && --size > 20);
+    g.fillText(text, canvas.width / 2, canvas.height / 2);
+    tex.needsUpdate = true;
+  }
+  private hint: { canvas: HTMLCanvasElement; tex: CanvasTexture; mesh: Mesh } | null = null;
+
   drawLabels(labels: Record<string, string>) {
     const g = this.labels.getContext('2d')!;
     g.clearRect(0, 0, 1024, 256);

@@ -5,14 +5,30 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import { cpSync } from 'node:fs';
 import { iwsdkDev } from '@iwsdk/vite-plugin-dev';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
-export default defineConfig({
-  plugins: [iwsdkDev()],
+const PROFILE_CDN = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles';
+
+/**
+ * The PICO app plays with no internet, so its build (vite build --mode pico)
+ * takes the hand and controller models from pico/profiles instead of the CDN
+ * that IWSDK and src/assets.ts name.
+ */
+function picoOffline(outDir: string): Plugin {
+  return {
+    name: 'shadowfolk-pico-offline',
+    renderChunk: (code) => (code.includes(PROFILE_CDN) ? { code: code.replaceAll(PROFILE_CDN, './profiles'), map: null } : null),
+    closeBundle: () => cpSync('pico/profiles', `${outDir}/profiles`, { recursive: true }),
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  plugins: [iwsdkDev(), ...(mode === 'pico' ? [picoOffline('dist-pico')] : [])],
   server: { host: '0.0.0.0', port: 8081, open: false },
   build: {
-    outDir: 'dist',
+    outDir: mode === 'pico' ? 'dist-pico' : 'dist',
     sourcemap: process.env.NODE_ENV !== 'production',
     target: 'esnext',
     rollupOptions: { input: './index.html' },
@@ -42,4 +58,4 @@ export default defineConfig({
   },
   publicDir: 'public',
   base: './',
-});
+}));

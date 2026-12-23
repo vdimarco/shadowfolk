@@ -32,6 +32,8 @@ import type { Instrument } from './audio.js';
 import { degreeFor, HandMusic, instrumentFor } from './music.js';
 import { MirrorScene } from './mirror-scene.js';
 import { JointFilter } from './smooth.js';
+import { isPico, picoApp } from './platform.js';
+import { type PadAction, PadReader, Puppet } from './puppet.js';
 import { ART, ArtSprite, CreatureArt } from './creature-art.js';
 import { Creature3D } from './creature3d.js';
 
@@ -54,6 +56,10 @@ interface DebugApi {
     score: number;
     found: string[];
     hands: number;
+    /** The puppet hand shape in use, or null when tracked hands play. */
+    puppet: string | null;
+    /** The line above the paper. */
+    hint: string;
     puzzleCount: number;
     puzzleDone: boolean;
     xr: boolean;
@@ -222,6 +228,14 @@ export class GameSystem extends createSystem({}) {
   private anchorFrames = 0;
   private paused = false;
   private simPoses: HandPose[] | null = null;
+  /** Hands played from a controller or a keyboard, for headsets and emulators with no tracked hands. */
+  private puppet = new Puppet();
+  private pads = { left: new PadReader(), right: new PadReader() };
+  private keysDown = new Set<string>();
+  private puppetFrom: 'keys' | 'pad' = 'keys';
+  private onPico = isPico();
+  private noHandsTime = 0;
+  private hintShown = '';
   private demo = false;
   private wakeFrom = { x: 0, y: 0, s: 1, mirror: false };
   private isDaily = false;
@@ -599,6 +613,7 @@ export class GameSystem extends createSystem({}) {
               : this.state === 'wake'
                 ? 'Next'
                 : 'Skip';
+    this.nextLabel = next;
     this.theater.drawLabels({
       book: this.state === 'book' ? 'Close' : this.state === 'party' && this.party.scores.length && !this.party.done ? 'Winner' : 'Book',
       gentle: this.progress.gentle ? 'Gentle: on' : 'Gentle: off',
@@ -622,6 +637,14 @@ export class GameSystem extends createSystem({}) {
       for (const p of poses) {
         poseToJoints(p, this.joints[p.hand]);
         this.present[p.hand] = true;
+      }
+      return;
+    }
+    if (this.puppet.active) {
+      for (const side of SIDES_LR) {
+        if (!this.puppet.present[side]) continue;
+        this.joints[side].set(this.puppet.joints[side]);
+        this.present[side] = true;
       }
       return;
     }
@@ -665,11 +688,96 @@ export class GameSystem extends createSystem({}) {
         out[j * 3 + 2] = this.v.z;
       }
       this.filters[src.handedness].apply(out, dt);
+      if (this.onPico) keepInLamplight(out);
       this.present[src.handedness] = true;
     }
     if (!this.present.left) this.filters.left.reset();
     if (!this.present.right) this.filters.right.reset();
   }
+
+  /** Controllers and keys drive the puppet hands. Tracked hands never pass through here. */
+  private updatePuppet(dt: number) {
+    const session = this.world.session;
+    const move = { x: 0, y: 0, turn: 0 };
+    if (session) {
+      for (const src of session.inputSources) {
+        if (src.hand || !src.gamepad || (src.handedness !== 'left' && src.handedness !== 'right')) continue;
+        this.pads[src.handedness].read(src.gamepad, (a) => this.padAction(a));
+        const [sx, sy] = PadReader.stick(src.gamepad);
+        // with the grip held, the stick turns the shape; otherwise it slides it
+        if (src.gamepad.buttons[1]?.pressed) move.turn -= sx;
+        else {
+          move.x += sx;
+          move.y += sy;
+        }
+      }
+    }
+    const k = this.keysDown;
+    move.x += (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    move.y += (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0);
+    move.turn += (k.has('q') ? 1 : 0) - (k.has('e') ? 1 : 0);
+    this.puppet.update(dt, move);
+    if (session) this.showControllers();
+  }
+
+  private padAction(a: PadAction) {
+    if (a === 'next-shape' || a === 'prev-shape') {
+      this.puppetFrom = 'pad';
+      this.stepPuppet(() => this.puppet.step(a === 'next-shape' ? 1 : -1));
+    } else this.press(a);
+  }
+
+  /**
+   * Hide a controller's model while it plays the puppet hands, and when it sits
+   * at the player's eyes: an emulator can report an idle controller there, and
+   * its model would fill the view.
+   */
+  private showControllers() {
+    const { controller } = this.input.xr.visualAdapters;
+    this.player.head.getWorldPosition(this.v);
+    for (const side of SIDES_LR) {
+      const model = controller[side].visual?.model;
+      if (!model) continue;
+      model.getWorldPosition(this.v2);
+      model.visible = !this.puppet.active && this.v.distanceTo(this.v2) > 0.15;
+    }
+  }
+
+  /** Run a change to the puppet hands, and show or hide the headset's own hands to match. */
+  private stepPuppet(change: () => void) {
+    const was = this.puppet.active;
+    change();
+    const on = this.puppet.active;
+    if (on !== was) {
+      for (const side of SIDES_LR) this.input.xr.visualAdapters.hand[side].toggleVisual(!on);
+      if (on && !this.skinned) {
+        this.skinned = new SkinnedHands();
+        this.theater.root.add(this.skinned.root);
+      }
+    }
+    if (on) this.sfx.tap();
+    if (this.picoHelp && !this.world.session) this.picoHelp.style.display = on ? 'none' : 'block';
+  }
+
+  /** One line above the paper: how to play without tracked hands, or how to get hands into view. */
+  private updateHint(dt: number) {
+    const inXR = !!this.world.session;
+    this.noHandsTime = this.present.left || this.present.right || !inXR ? 0 : this.noHandsTime + dt;
+    let hint = '';
+    if (this.puppet.active) {
+      hint =
+        this.puppetFrom === 'pad'
+          ? `${this.puppet.shape.name}   ·   Trigger: next shape   ·   Grip: back   ·   Stick: move   ·   A: ${this.nextLabel}   ·   B: Book`
+          : `${this.puppet.shape.name}   ·   1 to 9: shapes   ·   Arrows: move   ·   Q, E: turn   ·   Space: ${this.nextLabel}   ·   0: your own hands`;
+    } else if (this.onPico && this.noHandsTime > 5) {
+      hint = 'No hands in view. Lift them up, pull a controller trigger, or press 1 to 9 on a keyboard.';
+    }
+    if (hint !== this.hintShown) {
+      this.hintShown = hint;
+      this.theater.drawHint(hint);
+    }
+  }
+  private nextLabel = 'Begin';
 
   /** Desktop demo: hands drift in, then settle into the target shape. */
   private demoPoses(): HandPose[] {
@@ -757,9 +865,11 @@ export class GameSystem extends createSystem({}) {
     this.stateTime += dt;
     this.clock += dt;
 
+    this.updatePuppet(dt);
     this.readHands(dt);
+    this.updateHint(dt);
     this.checkButtons(dt);
-    const simulated = !!this.simPoses || this.demo;
+    const simulated = !!this.simPoses || this.demo || this.puppet.active;
     const showR = simulated && this.present.right;
     const showL = simulated && this.present.left;
     if (this.skinned?.loaded) {
@@ -1795,6 +1905,9 @@ export class GameSystem extends createSystem({}) {
 
   private installDomUi() {
     const btn = document.createElement('button');
+    // The PICO app shows this page in a flat panel. VR starts in PICO Browser, so
+    // there the button opens the same page in it.
+    const app = picoApp();
     btn.textContent = 'Enter Shadowfolk';
     btn.setAttribute('aria-label', 'Enter Shadowfolk in VR');
     Object.assign(btn.style, {
@@ -1804,7 +1917,8 @@ export class GameSystem extends createSystem({}) {
     });
     btn.addEventListener('click', () => {
       this.sfx.start();
-      if (this.world.xrEnabled) this.world.launchXR();
+      if (app) app.openBrowser();
+      else if (this.world.xrEnabled) this.world.launchXR();
     });
     if (new URLSearchParams(location.search).has('capture')) btn.hidden = true;
     document.body.appendChild(btn);
@@ -1812,7 +1926,7 @@ export class GameSystem extends createSystem({}) {
     // On a phone or computer, offer Meta's Web Launch: it opens this page in
     // the headset's browser, so nobody has to type the address on a Quest.
     const onQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
-    if (!onQuest && !btn.hidden) {
+    if (!onQuest && !this.onPico && !btn.hidden) {
       const send = document.createElement('a');
       send.textContent = 'Open on Meta Quest';
       send.href = 'https://www.oculus.com/open_url/?url=' + encodeURIComponent(location.origin + '/');
@@ -1835,14 +1949,67 @@ export class GameSystem extends createSystem({}) {
         btn.style.display = vs === VisibilityState.NonImmersive && !btn.hidden ? 'block' : 'none';
       }),
     );
+    if (this.onPico && !btn.hidden) this.installPicoHelp();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'n' || e.key === ' ') this.press('next');
-      if (e.key === 'b') this.press('book');
-      if (e.key === 'g') this.press('gentle');
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (this.puppet.active && key.startsWith('Arrow')) e.preventDefault();
+      this.keysDown.add(key);
+      if (e.repeat) return;
+      if (key === 'n' || key === ' ') this.press('next');
+      if (key === 'b') this.press('book');
+      if (key === 'g') this.press('gentle');
+      if (key >= '1' && key <= '9') {
+        this.sfx.start();
+        this.puppetFrom = 'keys';
+        this.stepPuppet(() => this.puppet.select(Number(key) - 1));
+      }
+      if (key === '0') this.stepPuppet(() => this.puppet.stop());
     };
+    const onKeyUp = (e: KeyboardEvent) => this.keysDown.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const onBlur = () => this.keysDown.clear();
     window.addEventListener('keydown', onKey);
-    this.cleanupFuncs.push(() => window.removeEventListener('keydown', onKey));
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    this.cleanupFuncs.push(() => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    });
   }
+
+  /** On PICO: how to play, on the flat page, before the player enters. */
+  private installPicoHelp() {
+    const box = document.createElement('div');
+    box.id = 'pico-help';
+    const lines: [string, string][] = [
+      ['Your hands', 'Hold them up in front of you. In the PICO Emulator, first turn on Setting, Labs, Hand Tracking. It uses your webcam.'],
+      ['A controller', 'Trigger and grip change the hand shape. The stick moves it. A skips, B opens the Book.'],
+      ['A keyboard', '1 to 9 pick a hand shape. Arrows move it, Q and E turn it, Space skips.'],
+    ];
+    for (const [head, text] of lines) {
+      const p = document.createElement('p');
+      const b = document.createElement('b');
+      b.textContent = head + ': ';
+      p.append(b, text);
+      p.style.margin = '0 0 8px';
+      box.appendChild(p);
+    }
+    Object.assign(box.style, {
+      position: 'fixed', left: '50%', top: '20px', transform: 'translateX(-50%)', zIndex: '10', width: 'min(92vw, 620px)',
+      boxSizing: 'border-box', padding: '16px 22px 8px', font: '16px/1.45 Georgia, serif', color: '#f2d9a6',
+      background: 'rgba(20,10,6,.88)', border: '2px solid #6b3f1f', borderRadius: '14px',
+    });
+    document.body.appendChild(box);
+    this.cleanupFuncs.push(
+      this.world.visibilityState.subscribe((vs) => {
+        box.style.display = vs === VisibilityState.NonImmersive && !this.puppet.active ? 'block' : 'none';
+      }),
+      () => box.remove(),
+    );
+    this.picoHelp = box;
+  }
+  private picoHelp: HTMLElement | null = null;
 
   private installDebug() {
     window.__shadowfolk = {
@@ -1859,6 +2026,8 @@ export class GameSystem extends createSystem({}) {
         score: this.score,
         found: [...this.progress.found],
         hands: (this.present.left ? 1 : 0) + (this.present.right ? 1 : 0),
+        puppet: this.puppet.active ? this.puppet.shape.id : null,
+        hint: this.hintShown,
         xr: !!this.world.session,
       }),
       press: (id) => this.press(id),
@@ -1914,6 +2083,19 @@ export class GameSystem extends createSystem({}) {
       },
     };
   }
+}
+
+const NEAR_Z = -0.22;
+const FAR_Z = -0.6;
+/**
+ * A webcam gives the PICO Emulator only a rough distance for a hand, so a hand
+ * could land behind the lamp or past the paper, where it has no shadow. Slide
+ * such a hand back between them. A hand low down, near the brass buttons, is left alone.
+ */
+function keepInLamplight(j: Float32Array) {
+  const z = j[2];
+  const dz = z < FAR_Z ? FAR_Z - z : z > NEAR_Z && j[1] > -0.4 ? NEAR_Z - z : 0;
+  if (dz) for (let i = 2; i < j.length; i += 3) j[i] += dz;
 }
 
 function wrap(text: string, width: number): string[] {

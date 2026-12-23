@@ -4,6 +4,11 @@ node_modules/
 
 # Build outputs
 dist/
+dist-pico/
+pico/.gradle/
+pico/build/
+pico/app/build/
+pico/local.properties
 *.tsbuildinfo
 
 # Environment files

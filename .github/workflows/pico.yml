@@ -1,0 +1,73 @@
+name: PICO app
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: pico-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:pico
+      - name: Build and test the app
+        working-directory: pico
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v5
+        with:
+          name: shadowfolk-pico
+          path: pico/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Get a stock Android emulator
+        timeout-minutes: 6
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          image='system-images;android-34;default;x86_64'
+          "$tools/sdkmanager" --install emulator platform-tools "$image" < /dev/null | grep -v '%' || true
+          echo no | "$tools/avdmanager" create avd -n smoke -k "$image" -d pixel_c
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Start it
+        timeout-minutes: 6
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect > emulator.log 2>&1 &
+          for _ in $(seq 150); do
+            kill -0 $! 2> /dev/null || break
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; then echo booted; exit 0; fi
+            sleep 2
+          done
+          echo "::error title=PICO app::the emulator did not start: $(tail -5 emulator.log | tr '\n' ' ')"
+          exit 1
+      - name: Try the app on it
+        run: pico/smoke.sh pico/app/build/outputs/apk/debug/app-debug.apk dist-pico pictures
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: pictures
+          path: pictures/
