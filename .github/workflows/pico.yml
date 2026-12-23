@@ -39,7 +39,10 @@ jobs:
           if-no-files-found: error
       - name: Get a stock Android emulator
         timeout-minutes: 6
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -50,9 +53,12 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Start it
         timeout-minutes: 6
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect > emulator.log 2>&1 &
           for _ in $(seq 150); do
+            kill -0 $! 2> /dev/null || break
             if [ "$(timeout 10 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; then echo booted; exit 0; fi
             sleep 2
           done
